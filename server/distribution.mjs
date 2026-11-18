@@ -58,6 +58,31 @@ const hubConfiguration = (observation, previous = {}) => ({
     ? { checkinUrl: observation.checkin.customUrl }
     : {}),
 });
+// Increment when selection semantics change so existing deliveries are reconsidered.
+const imageAliasRulesVersion = 1;
+const imageFamilies = {
+  gpt: /^gpt-image(?:[-.]|$)/i,
+  gemini: /^gemini-.*(?:^|[-.])image(?:[-.]|$)/i,
+  grok: /^grok-imagine-image(?:[-.]|$)/i,
+};
+const imageAliases = (models) => Object.fromEntries(
+  Object.entries(imageFamilies).flatMap(([alias, pattern]) => {
+    if (models.includes(alias)) return [];
+    const candidates = models.filter((model) => pattern.test(model));
+    candidates.sort((a, b) => {
+      const version = (name) => (name.match(/\d+/g) || []).map(Number);
+      const av = version(a), bv = version(b);
+      for (let i = 0; i < Math.max(av.length, bv.length); i++) {
+        const difference = (bv[i] || 0) - (av[i] || 0);
+        if (difference) return difference;
+      }
+      // Prefer the unqualified model over variants for the same version.
+      return a.length - b.length || a.localeCompare(b, "en");
+    });
+    return candidates.length ? [[alias, candidates[0]]] : [];
+  }),
+);
+
 const owned = (r) => ({
   name: r.name,
   base_url: r.base_url || "",
@@ -387,6 +412,10 @@ export class Distribution {
           protocol: c.protocol,
           models:
             id === "newapi" ? routableModels(this.store, c) : c.models || [],
+          ...(id === "newapi" && Object.keys(imageAliases(routableModels(this.store, c))).length ? {
+            imageAliases: imageAliases(routableModels(this.store, c)),
+            imageAliasRulesVersion,
+          } : {}),
           usage: usageOf(c),
           tags: tagsOf(c),
           enabled:
@@ -1077,10 +1106,24 @@ export class Distribution {
         throw new Problem(409, p.routing?.reasons.join("、") || "权益尚不可用");
       return { remoteId: null, snapshot: null };
     }
+    let mapping = {};
+    if (remote?.model_mapping) {
+      try {
+        mapping = JSON.parse(remote.model_mapping);
+        if (!mapping || Array.isArray(mapping) || typeof mapping !== "object") throw new Error();
+      } catch {
+        throw new Problem(409, "New API 模型映射格式无效，无法同步生图别名");
+      }
+    }
+    const previousModels = (link?.snapshot?.models || "").split(",");
+    for (const alias of Object.keys(imageFamilies))
+      if (previousModels.includes(alias) && !p.models.includes(alias)) delete mapping[alias];
+    Object.assign(mapping, p.imageAliases || {});
     const desired = {
       name: p.name,
       base_url: p.baseUrl,
-      models: p.models.join(","),
+      models: [...new Set([...p.models, ...Object.keys(p.imageAliases || {})])].join(","),
+      model_mapping: Object.keys(mapping).length ? JSON.stringify(mapping) : "",
       status: shouldEnable ? 1 : 2,
       ...(p.routing?.priority != null
         ? { priority: p.routing.priority, weight: p.routing.weight }
@@ -1094,7 +1137,12 @@ export class Distribution {
           : remote?.header_override || "",
       type: channelType(p.protocol, remote),
     };
-    const write = shouldEnable || bootstrap ? desired : { status: 2 };
+    const write = shouldEnable || bootstrap ? desired : {
+      status: 2,
+      ...(Object.keys(p.imageAliases || {}).length || previousModels.some((m) => Object.hasOwn(imageFamilies, m))
+        ? { models: desired.models, model_mapping: desired.model_mapping }
+        : {}),
+    };
     if (
       remote &&
       link?.snapshot &&

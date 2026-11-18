@@ -255,6 +255,77 @@ test("New API distribution creates a channel with the protocol's type", async (t
   assert.equal(remote.setting, '{"pass_through_body_enabled":true}');
 });
 
+test("New API image aliases choose stable image models and resync without conflict", async (t) => {
+  const f = await fixture(t);
+  const models = ["gpt-image-2", "gpt-image-2.5", "gemini-3-pro-image-preview", "gemini-3-pro", "grok-imagine-image", "grok-imagine-image-2.0", "grok-4.7"];
+  const { job, remote } = await newApiDistribution(f, { models });
+  assert.deepEqual(JSON.parse(remote.model_mapping), {
+    gpt: "gpt-image-2.5", gemini: "gemini-3-pro-image-preview", grok: "grok-imagine-image-2.0",
+  });
+  assert.deepEqual(new Set(remote.models.split(",")), new Set([...models, "gpt", "gemini", "grok"]));
+  const d = f.app.services.distribution;
+  const entry = d.entries("newapi").find((e) => e.subject === f.channel.id);
+  assert.deepEqual(entry.payload.imageAliases, JSON.parse(remote.model_mapping));
+  const current = f.store.require("channel", f.channel.id);
+  f.store.put("channel", { ...current, models: [...models].reverse() });
+  d.reconcile("newapi");
+  d.lastTick = 0;
+  await d.tick();
+  const latest = f.store.list("delivery").filter((j) => j.target === "newapi" && j.state !== "superseded").at(-1);
+  assert.equal(latest.state, "applied", latest.reason);
+  assert.deepEqual(JSON.parse(remote.model_mapping), entry.payload.imageAliases);
+  assert.notEqual(latest.revision, job.revision);
+});
+
+test("New API removes obsolete image aliases and preserves other mappings", async (t) => {
+  const f = await fixture(t);
+  const { remote } = await newApiDistribution(f, { models: ["gpt-image-2", "model-A"] });
+  remote.model_mapping = JSON.stringify({ gpt: "gpt-image-2", custom: "model-A" });
+  const id = `newapi:${f.channel.id}`;
+  const link = f.store.require("targetLink", id);
+  f.store.put("targetLink", { ...link, snapshot: { ...link.snapshot, model_mapping: remote.model_mapping } });
+  const channel = f.store.require("channel", f.channel.id);
+  f.store.put("channel", { ...channel, models: ["model-A"] });
+  const d = f.app.services.distribution;
+  d.reconcile("newapi");
+  d.lastTick = 0;
+  await d.tick();
+  const latest = f.store.list("delivery").filter((j) => j.target === "newapi" && j.state !== "superseded").at(-1);
+  assert.equal(latest.state, "applied", latest.reason);
+  const updated = f.net.remote.get(link.remoteId);
+  assert.equal(updated.models, "model-A");
+  assert.deepEqual(JSON.parse(updated.model_mapping), { custom: "model-A" });
+});
+
+test("New API updates image aliases without enabling a paused channel", async (t) => {
+  const f = await fixture(t);
+  const { remote } = await newApiDistribution(f, { models: ["gpt-image-2"] });
+  remote.models = "gpt-image-2";
+  remote.model_mapping = "";
+  const id = `newapi:${f.channel.id}`;
+  const link = f.store.require("targetLink", id);
+  f.store.put("targetLink", { ...link, snapshot: { ...link.snapshot, models: remote.models, model_mapping: "" } });
+  const channel = f.store.require("channel", f.channel.id);
+  f.store.put("channel", { ...channel, enabled: false });
+  const d = f.app.services.distribution;
+  d.reconcile("newapi");
+  d.lastTick = 0;
+  await d.tick();
+  const latest = f.store.list("delivery").filter((j) => j.target === "newapi" && j.state !== "superseded").at(-1);
+  assert.equal(latest.state, "applied", latest.reason);
+  const updated = f.net.remote.get(link.remoteId);
+  assert.equal(updated.status, 2);
+  assert.deepEqual(new Set(updated.models.split(",")), new Set(["gpt-image-2", "gpt"]));
+  assert.deepEqual(JSON.parse(updated.model_mapping), { gpt: "gpt-image-2" });
+});
+
+test("New API does not infer image aliases from chat models", async (t) => {
+  const f = await fixture(t);
+  const { remote } = await newApiDistribution(f, { models: ["gpt-4.1", "gemini-3-pro", "grok-4.7"] });
+  assert.equal(remote.models, "gpt-4.1,gemini-3-pro,grok-4.7");
+  assert.ok(!remote.model_mapping || remote.model_mapping === "{}");
+});
+
 test("adopting an external New API edit updates the channel and link together", async (t) => {
   const f = await fixture(t);
   const d = f.app.services.distribution;
