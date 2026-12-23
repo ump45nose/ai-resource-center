@@ -16,3 +16,4 @@ outputs/
 ._*
 __pycache__/
 *.py[cod]
+rust-server/target/

@@ -1,0 +1,24 @@
+# Whitelist .dockerignore for building from repository root:
+# If copying to repo root or naming rust-server/Dockerfile.dockerignore, only required build inputs are sent.
+*
+
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!public/
+!public/**
+!web/
+!web/**
+!docs/
+!docs/openapi.json
+!rust-server/
+!rust-server/Cargo.toml
+!rust-server/Cargo.lock
+!rust-server/src/
+!rust-server/src/**
+
+rust-server/target/
+**/node_modules/
+**/.DS_Store

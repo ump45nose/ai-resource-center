@@ -1,0 +1,23 @@
+# BuildKit automatic per-Dockerfile ignore file for `docker build -f rust-server/Dockerfile .`
+*
+
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!public/
+!public/**
+!web/
+!web/**
+!docs/
+!docs/openapi.json
+!rust-server/
+!rust-server/Cargo.toml
+!rust-server/Cargo.lock
+!rust-server/src/
+!rust-server/src/**
+
+rust-server/target/
+**/node_modules/
+**/.DS_Store
