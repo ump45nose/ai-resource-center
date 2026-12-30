@@ -63,7 +63,12 @@ export async function nativeImageTask(
   if (operation === "create") {
     let data;
     if (provider === "oaichat") {
-      if (!status.available_models?.includes(input.model))
+      // Preserve the existing gateway entry when the upstream replaces 2.5 with 2.6.
+      const model = input.model === "gpt-image-2.5" &&
+        !status.available_models?.includes(input.model) &&
+        status.available_models?.includes("gpt-image-2.6")
+        ? "gpt-image-2.6" : input.model;
+      if (!status.available_models?.includes(model))
         throw new Error("模型不在原站当前目录中");
       if (status.maintenance_enabled) throw new Error("原站正在维护");
       if (status.user_effective_quota_available <= 0)
@@ -79,7 +84,7 @@ export async function nativeImageTask(
       data = await request("/api/tasks", {
         prompt: input.prompt,
         mode: "generate",
-        model: input.model,
+        model,
         aspect_ratio: input.aspectRatio,
         share_to_gallery: false,
         cf_turnstile_token: "",
